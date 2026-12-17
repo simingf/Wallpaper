@@ -36,6 +36,11 @@ A self-built or newly updated copy can be asked again: the app is signed ad hoc,
 
 - **Players:** Music and Spotify. macOS has no public "now playing" interface for other apps, so the app asks these two players directly. Browsers and other players are not shown; their sound still drives the spectrum.
 - **Pausing:** there are no pause rules to set. While 90 % or more of the wallpaper is behind windows – or none of it shows, with a full-screen app or the screen locked – it holds a still picture, and drawing, audio analysis and track updates stop (about 1 % of a CPU core on an M4 Max instead of about 41 %). It checks five times a second, and at once when an app is activated, hidden or quit, the Space changes or a mouse button is released; it is live again about 20 ms after that.
+  Window managers that move windows aside without macOS noticing (AeroSpace switches workspaces that way) can wake it at once: they run `/usr/bin/notifyutil -p io.github.cosmoplayer.mac.windows-changed` after each change. For AeroSpace, in `aerospace.toml`:
+
+  ```toml
+  exec-on-workspace-change = ['/usr/bin/notifyutil', '-p', 'io.github.cosmoplayer.mac.windows-changed']
+  ```
 - **Battery:** on battery or in Low Power Mode it draws at most 30 frames a second.
 - **Several displays:** with *All displays*, the scene is drawn at the pixel density of the display the player is on, not at the Retina density of a laptop beside it.
 - **Updates:** no self-update. When the original publishes a newer version, the settings panel's update button opens this fork's release page (new versions are built here automatically, usually within a day).

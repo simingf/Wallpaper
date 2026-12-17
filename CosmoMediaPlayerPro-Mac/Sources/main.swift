@@ -15,6 +15,7 @@ import IOKit.ps
 import ServiceManagement
 import UniformTypeIdentifiers
 import WebKit
+import notify
 import os
 
 let log = Logger(subsystem: "io.github.cosmoplayer.mac", category: "host")
@@ -125,7 +126,8 @@ final class Host: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessa
         // locked); behind a desktop full of windows it stays "visible" (the translucent menu bar
         // shows it). So also check how much other windows cover, and pause above 90 %: five times a
         // second, and at once (plus a few times while window animations finish) when an app is
-        // activated, hidden or quit, the Space changes or the mouse button is released. Resuming
+        // activated, hidden or quit, the Space changes, the mouse button is released or a window manager
+        // posts the notification below. Resuming
         // takes about 20 ms. This stands in for upstream's pause rules.
         if !windowed {
             NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
@@ -144,6 +146,12 @@ final class Host: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessa
                 workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.checkCoverageSoon() }
             }
             mouseUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in self?.checkCoverageSoon() }
+            // Window managers that move windows without telling macOS (AeroSpace hides a workspace by
+            // moving its windows into a corner) can say so: notifyutil -p io.github.cosmoplayer.mac.windows-changed
+            var token: Int32 = 0
+            notify_register_dispatch("io.github.cosmoplayer.mac.windows-changed", &token, .main) { [weak self] _ in
+                self?.checkCoverageSoon()
+            }
         }
 
         // On battery or in Low Power Mode, draw at most 30 frames a second.
