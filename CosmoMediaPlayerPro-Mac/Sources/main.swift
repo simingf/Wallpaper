@@ -58,6 +58,8 @@ final class Host: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
     var statusItem: NSStatusItem?
     var pageReady = false
     var visible = true
+    private var occluded = false, covered = false
+    private let still = NSImageView()       // the last frame, shown while the page is paused
     var coverAll = UserDefaults.standard.string(forKey: "cover") == "all"
     var displayID = UserDefaults.standard.string(forKey: "display") ?? ""
     var lastDisplays = ""
@@ -104,17 +106,37 @@ final class Host: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
         }
         window.isReleasedWhenClosed = false
         window.backgroundColor = .black
-        window.contentView = web
+        let container = NSView()
+        web.autoresizingMask = [.width, .height]
+        still.autoresizingMask = [.width, .height]
+        still.imageScaling = .scaleAxesIndependently
+        still.isHidden = true
+        container.addSubview(web)
+        container.addSubview(still)
+        window.contentView = container
+        web.frame = container.bounds
+        still.frame = container.bounds
         window.orderFront(nil)
         if !windowed { setScale(chosenScreen.backingScaleFactor) }
 
-        // Nothing to draw while the wallpaper is fully covered (full-screen app, maximised
-        // windows, screen locked): WebKit stops rendering by itself, and audio analysis and
-        // timeline polling stop here. This stands in for upstream's pause rules.
-        NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
-                                               object: window, queue: .main) { [weak self] _ in
-            guard let self else { return }
-            self.setVisible(self.window.occlusionState.contains(.visible))
+        // Nothing to draw while the wallpaper can hardly be seen. macOS reports it hidden only when
+        // nothing of it shows at all (a full-screen app, the screen locked); the translucent menu bar
+        // alone keeps it "visible" behind a desktop full of windows. So also check once a second how
+        // much of it other windows cover, and pause above 90 %. This stands in for upstream's pause rules.
+        if !windowed {
+            NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
+                                                   object: window, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                self.occluded = !self.window.occlusionState.contains(.visible)
+                self.updateVisible()
+            }
+            let check = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+                guard let self else { return }
+                let now = self.coveredFraction() > 0.9
+                if now != self.covered { self.covered = now; self.updateVisible() }
+            }
+            check.tolerance = 0.3
+            RunLoop.main.add(check, forMode: .common)
         }
 
         // On battery or in Low Power Mode, draw at most 30 frames a second.
@@ -175,7 +197,10 @@ final class Host: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
 
     private func deliver(_ json: String) {
         guard pageReady, visible || windowed else { return }
-        web.evaluateJavaScript("window.__cosmoHost&&__cosmoHost(\(json))", completionHandler: nil)
+        // The script text never changes (the message is an argument), so WebKit compiles it once
+        // instead of parsing a new script for every message.
+        web.callAsyncJavaScript("window.__cosmoHost && __cosmoHost(JSON.parse(m))", arguments: ["m": json],
+                                in: nil, in: .page, completionHandler: nil)
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -215,8 +240,8 @@ final class Host: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
 
     private func pointer(_ fx: Double, _ fy: Double, _ type: String) {
         guard pageReady else { return }
-        web.evaluateJavaScript(String(format: "window.__cosmoPointer&&__cosmoPointer(%.5f,%.5f,'%@')", fx, fy, type),
-                               completionHandler: nil)
+        web.callAsyncJavaScript("window.__cosmoPointer && __cosmoPointer(x, y, type)",
+                                arguments: ["x": fx, "y": fy, "type": type], in: nil, in: .page, completionHandler: nil)
     }
 
     /// Uses the page's Wallpaper Engine frame-rate input (a cap on top of Settings → General →
@@ -233,11 +258,60 @@ final class Host: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
     }
     private var powerCap = -1
 
-    private func setVisible(_ on: Bool) {
+    /// How much of the wallpaper ordinary windows cover, 0...1 (sampled on a 32-point grid).
+    private func coveredFraction() -> Double {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return 0 }
+        let me = Int(getpid())
+        let rects = list.compactMap { w -> CGRect? in
+            // Layers 0..<20: normal and floating windows (the Dock, the menu bar and overlays sit higher).
+            guard let layer = w[kCGWindowLayer as String] as? Int, (0..<20).contains(layer),
+                  (w[kCGWindowAlpha as String] as? Double ?? 1) > 0.1,
+                  (w[kCGWindowOwnerPID as String] as? Int) != me,
+                  let b = w[kCGWindowBounds as String] as? NSDictionary,
+                  let r = CGRect(dictionaryRepresentation: b) else { return nil }
+            return r
+        }
+        if rects.isEmpty { return 0 }
+        // Window bounds count from the top left of the main display; the window frame from its bottom left.
+        let f = window.frame, top = NSScreen.screens.first?.frame.maxY ?? f.maxY
+        let area = CGRect(x: f.minX, y: top - f.maxY, width: f.width, height: f.height)
+        var hit = 0, total = 0
+        var y = area.minY + 16
+        while y < area.maxY {
+            var x = area.minX + 16
+            while x < area.maxX {
+                total += 1
+                let p = CGPoint(x: x, y: y)
+                if rects.contains(where: { $0.contains(p) }) { hit += 1 }
+                x += 32
+            }
+            y += 32
+        }
+        return total > 0 ? Double(hit) / Double(total) : 0
+    }
+
+    private func updateVisible() {
+        let on = !occluded && !covered
         guard on != visible, !windowed else { return }
         visible = on
-        log.info("\(on ? "visible" : "covered", privacy: .public)")
+        log.info("\(on ? "visible" : "paused", privacy: .public)")
         media.paused = !on
+        if on {
+            // Back to live: let the page draw a frame before the still picture goes away.
+            web.isHidden = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [self] in
+                if visible { still.isHidden = true; still.image = nil }
+            }
+        } else {
+            // A hidden web view draws nothing at all; what still shows of the desktop keeps the last frame.
+            web.takeSnapshot(with: nil) { [self] image, _ in
+                guard !visible else { return }
+                still.image = image
+                still.isHidden = image == nil
+                web.isHidden = true
+            }
+        }
         if on {
             // Messages are dropped while covered: bring the page up to date.
             lastDisplays = ""
