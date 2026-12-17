@@ -255,7 +255,9 @@ final class Host: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessa
             guard pageReady, cap != powerCap else { return }
             powerCap = cap
             log.info("frame cap \(cap)")
-            web.evaluateJavaScript("window.wallpaperPropertyListener&&wallpaperPropertyListener.applyGeneralProperties({fps:\(cap)})")
+            // The page ignores fps 0 ("no limit" in Wallpaper Engine terms): lift the cap with a value
+            // no display reaches instead. The user's own Frame rate choice still applies below it.
+            web.evaluateJavaScript("window.wallpaperPropertyListener&&wallpaperPropertyListener.applyGeneralProperties({fps:\(cap > 0 ? cap : 1000)})")
         }
     }
     private var powerCap = -1
