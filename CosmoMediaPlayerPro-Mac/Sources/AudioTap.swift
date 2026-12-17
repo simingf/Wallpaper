@@ -144,22 +144,25 @@ final class AudioTap {
         tapID = AudioObjectID(kAudioObjectUnknown)
     }
 
-    /// Float32 samples, interleaved (one buffer) or not (one buffer per channel).
+    /// The aggregate device's input holds the output device's own inputs first (a USB audio
+    /// interface has some, e.g. its microphone channels) and the tap's stream last. The tap
+    /// gives Float32 samples, interleaved (one buffer) or not (one buffer per channel).
     private func consume(_ input: UnsafePointer<AudioBufferList>, interleaved: Bool, channels: Int) {
         let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
-        guard let first = list.first, let p0 = first.mData?.assumingMemoryBound(to: Float.self) else { return }
+        let first = list.count - (interleaved ? 1 : max(1, channels))
+        guard first >= 0, let p0 = list[first].mData?.assumingMemoryBound(to: Float.self) else { return }
         let n = ringL.count
         if interleaved {
-            let ch = max(1, Int(first.mNumberChannels))
-            let frames = Int(first.mDataByteSize) / (4 * ch)
+            let ch = max(1, Int(list[first].mNumberChannels))
+            let frames = Int(list[first].mDataByteSize) / (4 * ch)
             for i in 0..<frames {
                 ringL[write] = p0[i * ch]
                 ringR[write] = ch > 1 ? p0[i * ch + 1] : p0[i * ch]
                 write = (write + 1) % n
             }
         } else {
-            let p1 = list.count > 1 ? list[1].mData?.assumingMemoryBound(to: Float.self) ?? p0 : p0
-            let frames = Int(first.mDataByteSize) / 4
+            let p1 = first + 1 < list.count ? list[first + 1].mData?.assumingMemoryBound(to: Float.self) ?? p0 : p0
+            let frames = Int(list[first].mDataByteSize) / 4
             for i in 0..<frames {
                 ringL[write] = p0[i]
                 ringR[write] = p1[i]
