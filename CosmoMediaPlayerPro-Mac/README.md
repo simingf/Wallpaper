@@ -34,6 +34,8 @@ A self-built or newly updated copy can be asked again: the app is signed ad hoc,
 
 - **Players:** Music and Spotify. macOS has no public "now playing" interface for other apps, so the app asks these two players directly. Browsers and other players are not shown; their sound still drives the spectrum.
 - **Pausing:** there are no pause rules to set. When the desktop is completely covered – a full-screen app, windows over it, the screen locked – drawing, audio analysis and track updates stop by themselves, and resume when the desktop shows again.
+- **Battery:** on battery or in Low Power Mode it draws at most 30 frames a second.
+- **Several displays:** with *All displays*, the scene is drawn at the pixel density of the display the player is on, not at the Retina density of a laptop beside it.
 - **Updates:** no self-update. When the original publishes a newer version, the settings panel's update button opens this fork's release page (new versions are built here automatically, usually within a day).
 - **Clicks:** a player button wins over a desktop icon that overlaps it (on Windows the icon wins).
 - **All displays** (Settings → General → *Wallpaper on*) only spans displays when *Displays have separate Spaces* is off (System Settings → Desktop & Dock). *This display* works either way.

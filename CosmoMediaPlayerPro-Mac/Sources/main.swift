@@ -11,6 +11,7 @@
 //              checks and quit (CI uses this to see that a merged upstream page still runs)
 
 import AppKit
+import IOKit.ps
 import ServiceManagement
 import UniformTypeIdentifiers
 import WebKit
@@ -105,6 +106,7 @@ final class Host: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
         window.backgroundColor = .black
         window.contentView = web
         window.orderFront(nil)
+        if !windowed { setScale(chosenScreen.backingScaleFactor) }
 
         // Nothing to draw while the wallpaper is fully covered (full-screen app, maximised
         // windows, screen locked): WebKit stops rendering by itself, and audio analysis and
@@ -113,6 +115,15 @@ final class Host: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
                                                object: window, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.setVisible(self.window.occlusionState.contains(.visible))
+        }
+
+        // On battery or in Low Power Mode, draw at most 30 frames a second.
+        if let source = IOPSNotificationCreateRunLoopSource({ _ in (NSApp.delegate as? Host)?.applyPowerCap() }, nil)?
+            .takeRetainedValue() {
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
+        }
+        NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) {
+            [weak self] _ in self?.applyPowerCap()
         }
 
         media = NowPlaying { [weak self] json in self?.post(json) }
@@ -177,6 +188,8 @@ final class Host: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
             post("{\"t\":\"version\",\"v\":\(Json.str(version))}")
             media.resync()
             audio.sendDevice()
+            powerCap = -1          // a reloaded page has forgotten it
+            applyPowerCap()
         case "update":
             // No self-update on the Mac: the page then offers its "open the release page" button.
             post("{\"t\":\"updatefailed\"}")
@@ -205,6 +218,20 @@ final class Host: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
         web.evaluateJavaScript(String(format: "window.__cosmoPointer&&__cosmoPointer(%.5f,%.5f,'%@')", fx, fy, type),
                                completionHandler: nil)
     }
+
+    /// Uses the page's Wallpaper Engine frame-rate input (a cap on top of Settings → General →
+    /// Frame rate), so the page itself needs no change.
+    func applyPowerCap() {
+        DispatchQueue.main.async { [self] in
+            let battery = (IOPSGetProvidingPowerSourceType(nil)?.takeRetainedValue() as String?) == kIOPMBatteryPowerKey
+            let cap = battery || ProcessInfo.processInfo.isLowPowerModeEnabled ? 30 : 0
+            guard pageReady, cap != powerCap else { return }
+            powerCap = cap
+            log.info("frame cap \(cap)")
+            web.evaluateJavaScript("window.wallpaperPropertyListener&&wallpaperPropertyListener.applyGeneralProperties({fps:\(cap)})")
+        }
+    }
+    private var powerCap = -1
 
     private func setVisible(_ on: Bool) {
         guard on != visible, !windowed else { return }
@@ -245,8 +272,21 @@ final class Host: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
         guard !windowed else { return }
         let frame = wallpaperFrame()
         if window.frame != frame { window.setFrame(frame, display: true) }
+        setScale(chosenScreen.backingScaleFactor)
         input?.fit()
         sendDisplays()
+    }
+
+    /// A window spanning several displays is drawn at the highest pixel density among them: with
+    /// a Retina laptop beside a 1x monitor, the whole scene would be drawn at 2x - four times the
+    /// pixels on the monitor, for nothing. Draw at the density of the display the player is on
+    /// instead (the other displays show only the background there). WebKit has no public switch
+    /// for this; without the private one the page simply keeps the window's density.
+    private func setScale(_ scale: CGFloat) {
+        let selector = NSSelectorFromString("_setOverrideDeviceScaleFactor:")
+        guard web.responds(to: selector) else { return }
+        typealias Setter = @convention(c) (AnyObject, Selector, CGFloat) -> Void
+        unsafeBitCast(web.method(for: selector), to: Setter.self)(web, selector, scale)
     }
 
     /// Same shape as upstream's "displays" message; positions are relative to the wallpaper's
