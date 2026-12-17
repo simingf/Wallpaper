@@ -35,7 +35,7 @@ A self-built or newly updated copy can be asked again: the app is signed ad hoc,
 ## How it differs from the Windows edition
 
 - **Players:** Music and Spotify. macOS has no public "now playing" interface for other apps, so the app asks these two players directly. Browsers and other players are not shown; their sound still drives the spectrum.
-- **Pausing:** there are no pause rules to set. When 90 % or more of the wallpaper is behind windows – or all of it, with a full-screen app or the screen locked – it shows a still picture and drawing, audio analysis and track updates stop (about 0.2 % of a CPU core instead of about 40 % on an M4 Max). They resume within a second of the desktop showing again.
+- **Pausing:** there are no pause rules to set. While 90 % or more of the wallpaper is behind windows it keeps animating at 10 frames a second (about 17 % of a CPU core on an M4 Max, instead of about 41 %) and is back to full speed within a quarter of a second of the desktop showing. When none of it shows – a full-screen app, the screen locked – it holds a still picture and drawing, audio analysis and track updates stop.
 - **Battery:** on battery or in Low Power Mode it draws at most 30 frames a second.
 - **Several displays:** with *All displays*, the scene is drawn at the pixel density of the display the player is on, not at the Retina density of a laptop beside it.
 - **Updates:** no self-update. When the original publishes a newer version, the settings panel's update button opens this fork's release page (new versions are built here automatically, usually within a day).
@@ -54,7 +54,7 @@ The wallpaper itself is upstream's web UI, `CosmoMediaPlayerPro-App/web`, **used
 | `MediaBridge.cs` (Windows media session) | [`NowPlaying.swift`](Sources/NowPlaying.swift): Music / Spotify over AppleScript, driven by their change notifications |
 | `AudioBridge.cs` (WASAPI loopback, NAudio FFT) | [`AudioTap.swift`](Sources/AudioTap.swift): Core Audio process tap, Accelerate FFT, same 64 bands |
 | `DesktopLayer.cs`, `DesktopInput.cs` | [`main.swift`](Sources/main.swift) (window at the desktop level), [`DesktopInput.swift`](Sources/DesktopInput.swift) (pointer reports; a transparent window above the icons takes presses on the player's controls only) |
-| `SpanPlayback.cs` pause rules | window occlusion plus a once-a-second check of how much other windows cover |
+| `SpanPlayback.cs` pause rules | window occlusion (pause) plus a check, four times a second, of how much other windows cover (10 fps) |
 
 No Electron, no bundled browser, no local server: it uses the system's WebKit. Beyond drawing the page, its own work is the spectrum while sound plays, a track-position check every 3 s while a track plays, and reacting when a player announces a change or the pointer is over the player's controls.
 

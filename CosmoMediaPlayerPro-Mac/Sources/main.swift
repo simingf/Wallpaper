@@ -119,10 +119,11 @@ final class Host: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessa
         window.orderFront(nil)
         if !windowed { setScale(chosenScreen.backingScaleFactor) }
 
-        // Nothing to draw while the wallpaper can hardly be seen. macOS reports it hidden only when
-        // nothing of it shows at all (a full-screen app, the screen locked); the translucent menu bar
-        // alone keeps it "visible" behind a desktop full of windows. So also check once a second how
-        // much of it other windows cover, and pause above 90 %. This stands in for upstream's pause rules.
+        // When nothing of the wallpaper shows (a full-screen app, the screen locked), macOS says so
+        // and it pauses on a still picture. Behind a desktop full of windows it stays "visible" (the
+        // translucent menu bar shows it), so also check four times a second how much other windows
+        // cover: above 90 % it keeps animating, but at 10 frames a second, and is back to full speed
+        // as soon as the desktop shows. This stands in for upstream's pause rules.
         if !windowed {
             NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
                                                    object: window, queue: .main) { [weak self] _ in
@@ -130,22 +131,22 @@ final class Host: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessa
                 self.occluded = !self.window.occlusionState.contains(.visible)
                 self.updateVisible()
             }
-            let check = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-                guard let self else { return }
+            let check = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+                guard let self, !self.occluded else { return }
                 let now = self.coveredFraction() > 0.9
-                if now != self.covered { self.covered = now; self.updateVisible() }
+                if now != self.covered { self.covered = now; self.applyFrameCap() }
             }
-            check.tolerance = 0.3
+            check.tolerance = 0.05
             RunLoop.main.add(check, forMode: .common)
         }
 
         // On battery or in Low Power Mode, draw at most 30 frames a second.
-        if let source = IOPSNotificationCreateRunLoopSource({ _ in (NSApp.delegate as? Host)?.applyPowerCap() }, nil)?
+        if let source = IOPSNotificationCreateRunLoopSource({ _ in (NSApp.delegate as? Host)?.applyFrameCap() }, nil)?
             .takeRetainedValue() {
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
         }
         NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) {
-            [weak self] _ in self?.applyPowerCap()
+            [weak self] _ in self?.applyFrameCap()
         }
 
         media = NowPlaying { [weak self] json in self?.post(json) }
@@ -214,7 +215,7 @@ final class Host: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessa
             media.resync()
             audio.sendDevice()
             powerCap = -1          // a reloaded page has forgotten it
-            applyPowerCap()
+            applyFrameCap()
         case "update":
             // No self-update on the Mac: the page then offers its "open the release page" button.
             post("{\"t\":\"updatefailed\"}")
@@ -244,12 +245,13 @@ final class Host: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessa
                                 arguments: ["x": fx, "y": fy, "type": type], in: nil, in: .page, completionHandler: nil)
     }
 
-    /// Uses the page's Wallpaper Engine frame-rate input (a cap on top of Settings → General →
-    /// Frame rate), so the page itself needs no change.
-    func applyPowerCap() {
+    /// At most 10 frames a second while windows cover the wallpaper, 30 on battery or in Low Power
+    /// Mode, otherwise no limit. Uses the page's Wallpaper Engine frame-rate input (a cap on top of
+    /// Settings → General → Frame rate), so the page itself needs no change.
+    func applyFrameCap() {
         DispatchQueue.main.async { [self] in
             let battery = (IOPSGetProvidingPowerSourceType(nil)?.takeRetainedValue() as String?) == kIOPMBatteryPowerKey
-            let cap = battery || ProcessInfo.processInfo.isLowPowerModeEnabled ? 30 : 0
+            let cap = covered ? 10 : battery || ProcessInfo.processInfo.isLowPowerModeEnabled ? 30 : 0
             guard pageReady, cap != powerCap else { return }
             powerCap = cap
             log.info("frame cap \(cap)")
@@ -258,7 +260,7 @@ final class Host: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessa
     }
     private var powerCap = -1
 
-    /// How much of the wallpaper ordinary windows cover, 0...1 (sampled on a 32-point grid).
+    /// How much of the wallpaper ordinary windows cover, 0...1 (sampled on a 64-point grid; ~1 ms).
     private func coveredFraction() -> Double {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
                 as? [[String: Any]] else { return 0 }
@@ -277,22 +279,22 @@ final class Host: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessa
         let f = window.frame, top = NSScreen.screens.first?.frame.maxY ?? f.maxY
         let area = CGRect(x: f.minX, y: top - f.maxY, width: f.width, height: f.height)
         var hit = 0, total = 0
-        var y = area.minY + 16
+        var y = area.minY + 32
         while y < area.maxY {
-            var x = area.minX + 16
+            var x = area.minX + 32
             while x < area.maxX {
                 total += 1
                 let p = CGPoint(x: x, y: y)
                 if rects.contains(where: { $0.contains(p) }) { hit += 1 }
-                x += 32
+                x += 64
             }
-            y += 32
+            y += 64
         }
         return total > 0 ? Double(hit) / Double(total) : 0
     }
 
     private func updateVisible() {
-        let on = !occluded && !covered
+        let on = !occluded
         guard on != visible, !windowed else { return }
         visible = on
         log.info("\(on ? "visible" : "paused", privacy: .public)")
