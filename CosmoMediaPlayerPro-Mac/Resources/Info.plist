@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>io.github.cosmoplayer.mac</string>
+  <key>CFBundleName</key><string>Cosmo Media Player Pro</string>
+  <key>CFBundleDisplayName</key><string>Cosmo Media Player Pro</string>
+  <key>CFBundleExecutable</key><string>CosmoPlayer</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>__VERSION__</string>
+  <key>CFBundleVersion</key><string>__VERSION__</string>
+  <key>LSMinimumSystemVersion</key><string>14.2</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Cosmo listens to what your Mac is playing to draw the spectrum. The audio is analysed in memory only.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Cosmo reads the current track from Music or Spotify and sends play / pause / next / previous to it.</string>
+</dict>
+</plist>

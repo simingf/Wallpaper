@@ -1,0 +1,38 @@
+# The message protocol between the web UI and its host program, as far as the Mac host knows it.
+# check-upstream.sh compares this list with what upstream's code uses; anything new there
+# fails the build, so an upstream change that needs Mac-side work cannot slip through unnoticed.
+#
+# cmd <name>   a message the page sends the host (postMessage('<name>') / '<name>:...')
+# msg <name>   a message the Windows host sends the page ({"t":"<name>"})
+# Mark an entry "ignored" when the Mac host deliberately does nothing with it.
+
+cmd ready
+cmd update          # answered with "updatefailed": no self-update on the Mac
+cmd openrelease     # opens this fork's release page
+cmd pickimage
+cmd span
+cmd transparent
+cmd hit
+cmd playpause
+cmd next
+cmd prev
+
+msg status
+msg properties
+msg thumbnail
+msg playback
+msg timeline
+msg controls
+msg device
+msg audio
+msg log             ignored
+msg version
+msg bgimage
+msg displays
+msg updating        ignored
+msg updatefailed
+
+# How the Windows host loads the page: injected scripts and virtual host names.
+inject bridge.js
+host cosmo.app
+host cosmo.user     # the Mac host serves these files as cosmo://app/__user/...

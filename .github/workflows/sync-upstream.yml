@@ -1,0 +1,58 @@
+# Once a day: merge upstream into main when it has new commits and the Mac host still fits
+# (protocol check, build, smoke test), then start the Mac build so a new version gets released.
+# When something needs a human, it opens an issue instead and leaves main alone.
+name: Sync upstream
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+jobs:
+  sync:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Merge and verify
+        id: sync
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          set +e
+          before=$(git rev-parse HEAD)
+          CosmoMediaPlayerPro-Mac/sync-upstream.sh 2>&1 | tee sync.log
+          code=${PIPESTATUS[0]}
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          [ "$(git rev-parse HEAD)" != "$before" ] && echo "merged=1" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Publish
+        if: steps.sync.outputs.code == '0' && steps.sync.outputs.merged == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git push origin HEAD:main
+          gh workflow run mac.yml --ref main
+      - name: Ask for help
+        if: steps.sync.outputs.code != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          open=$(gh issue list --state open --search "Upstream sync needs attention in:title" --json number --jq length)
+          [ "$open" = "0" ] || { echo "an issue is already open"; exit 0; }
+          {
+            echo "The daily upstream sync stopped (exit ${{ steps.sync.outputs.code }}: 1 = merge conflict, 2 = Mac host check/build/smoke test failed). main was not changed."
+            echo
+            echo "Locally: \`CosmoMediaPlayerPro-Mac/sync-upstream.sh\`, fix, push."
+            echo
+            echo '```'
+            tail -n 60 sync.log
+            echo '```'
+          } > body.md
+          gh issue create --title "Upstream sync needs attention ($(date -u +%F))" --body-file body.md

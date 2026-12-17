@@ -1,0 +1,45 @@
+# Builds the Mac app on every push and pull request. On main, each new upstream version
+# (read from upstream's CosmoPlayer.csproj) is published once as release v<version>-mac.
+name: Mac build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: CosmoMediaPlayerPro-Mac/build.sh
+      - name: Smoke test
+        run: CosmoMediaPlayerPro-Mac/smoke-test.sh
+      - name: Package
+        id: pkg
+        run: |
+          version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' CosmoMediaPlayerPro-App/src/CosmoPlayer.csproj)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          cd CosmoMediaPlayerPro-Mac/build
+          ditto -c -k --keepParent "Cosmo Media Player Pro.app" CosmoMediaPlayerPro-Mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CosmoMediaPlayerPro-Mac
+          path: |
+            CosmoMediaPlayerPro-Mac/build/CosmoMediaPlayerPro-Mac.zip
+            CosmoMediaPlayerPro-Mac/build/snapshot.png
+      - name: Release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ steps.pkg.outputs.version }}-mac
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 && { echo "$TAG already released"; exit 0; }
+          gh release create "$TAG" CosmoMediaPlayerPro-Mac/build/CosmoMediaPlayerPro-Mac.zip \
+            --title "Cosmo Media Player Pro for Mac ${{ steps.pkg.outputs.version }}" \
+            --notes "Mac build of upstream App Edition ${{ steps.pkg.outputs.version }}. See CosmoMediaPlayerPro-Mac/README.md to install."
