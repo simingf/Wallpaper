@@ -15,6 +15,8 @@ Requires **macOS 14.2 or later** (Apple silicon or Intel).
 
 3. Start it. Nothing opens: the desktop changes, and a Cosmo icon appears in the menu bar (**Start at Login**, **Quit Cosmo**).
 
+   *Start at Login* remembers the app where it is when you tick it: move it to Applications first. macOS may ask you to allow it in System Settings → General → Login Items (the menu then shows a dash and opens that page). After a rebuild or an update, untick and tick it again.
+
 Or build it yourself (needs the Xcode command line tools: `xcode-select --install`):
 
 ```bash

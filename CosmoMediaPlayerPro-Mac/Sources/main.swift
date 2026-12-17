@@ -47,7 +47,7 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
 }
 
-final class Host: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
+final class Host: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessageHandler {
     let windowed = CommandLine.arguments.contains("--window") || CommandLine.arguments.contains("--snapshot")
     let debug = CommandLine.arguments.contains("--debug")
     var window: NSWindow!
@@ -409,22 +409,54 @@ final class Host: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
             item.button?.image = icon
         }
         let menu = NSMenu()
-        let login = NSMenuItem(title: "Start at Login", action: #selector(toggleLogin(_:)), keyEquivalent: "")
-        login.target = self
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        menu.addItem(login)
+        loginItem.target = self
+        menu.addItem(loginItem)
+        menu.delegate = self
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit Cosmo", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         item.menu = menu
         statusItem = item
     }
 
-    @objc private func toggleLogin(_ sender: NSMenuItem) {
+    private let loginItem = NSMenuItem(title: "Start at Login", action: #selector(toggleLogin), keyEquivalent: "")
+
+    /// Read the login item's state each time the menu opens: it can also be changed in System Settings.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        switch SMAppService.mainApp.status {
+        case .enabled:
+            loginItem.title = "Start at Login"
+            loginItem.state = .on
+        case .requiresApproval:
+            loginItem.title = "Start at Login (allow in System Settings)"
+            loginItem.state = .mixed
+        default:
+            loginItem.title = "Start at Login"
+            loginItem.state = .off
+        }
+    }
+
+    @objc private func toggleLogin() {
+        let service = SMAppService.mainApp
         do {
-            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
-            else { try SMAppService.mainApp.register() }
-        } catch { log.error("login item: \(error.localizedDescription, privacy: .public)") }
-        sender.state = SMAppService.mainApp.status == .enabled ? .on : .off
+            switch service.status {
+            case .enabled: try service.unregister()
+            case .requiresApproval: SMAppService.openSystemSettingsLoginItems()
+            default:
+                try service.register()
+                // macOS may add the item switched off, waiting for the user to allow it.
+                if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+            }
+        } catch {
+            log.error("login item: \(error.localizedDescription, privacy: .public)")
+            let alert = NSAlert()
+            alert.messageText = "Cosmo could not change Start at Login"
+            alert.informativeText = error.localizedDescription +
+                "\n\nYou can add it by hand in System Settings → General → Login Items."
+            alert.addButton(withTitle: "Open Login Items")
+            alert.addButton(withTitle: "OK")
+            NSApp.activate(ignoringOtherApps: true)
+            if alert.runModal() == .alertFirstButtonReturn { SMAppService.openSystemSettingsLoginItems() }
+        }
     }
 }
 
