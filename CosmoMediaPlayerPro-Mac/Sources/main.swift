@@ -59,6 +59,7 @@ final class Host: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessa
     var pageReady = false
     var visible = true
     private var occluded = false, covered = false
+    private var mouseUpMonitor: Any?
     private let still = NSImageView()       // the last frame, shown while the page is paused
     var coverAll = UserDefaults.standard.string(forKey: "cover") == "all"
     var displayID = UserDefaults.standard.string(forKey: "display") ?? ""
@@ -119,11 +120,13 @@ final class Host: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessa
         window.orderFront(nil)
         if !windowed { setScale(chosenScreen.backingScaleFactor) }
 
-        // When nothing of the wallpaper shows (a full-screen app, the screen locked), macOS says so
-        // and it pauses on a still picture. Behind a desktop full of windows it stays "visible" (the
-        // translucent menu bar shows it), so also check four times a second how much other windows
-        // cover: above 90 % it keeps animating, but at 10 frames a second, and is back to full speed
-        // as soon as the desktop shows. This stands in for upstream's pause rules.
+        // Nothing to draw while the wallpaper can hardly be seen: it pauses on a still picture.
+        // macOS reports it hidden only when nothing of it shows (a full-screen app, the screen
+        // locked); behind a desktop full of windows it stays "visible" (the translucent menu bar
+        // shows it). So also check how much other windows cover, and pause above 90 %: five times a
+        // second, and at once (plus a few times while window animations finish) when an app is
+        // activated, hidden or quit, the Space changes or the mouse button is released. Resuming
+        // takes about 20 ms. This stands in for upstream's pause rules.
         if !windowed {
             NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
                                                    object: window, queue: .main) { [weak self] _ in
@@ -131,13 +134,16 @@ final class Host: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessa
                 self.occluded = !self.window.occlusionState.contains(.visible)
                 self.updateVisible()
             }
-            let check = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
-                guard let self, !self.occluded else { return }
-                let now = self.coveredFraction() > 0.9
-                if now != self.covered { self.covered = now; self.applyFrameCap() }
-            }
-            check.tolerance = 0.05
+            let check = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in self?.checkCoverage() }
+            check.tolerance = 0.04
             RunLoop.main.add(check, forMode: .common)
+            let workspace = NSWorkspace.shared.notificationCenter
+            for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didHideApplicationNotification,
+                         NSWorkspace.didUnhideApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
+                         NSWorkspace.activeSpaceDidChangeNotification] {
+                workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.checkCoverageSoon() }
+            }
+            mouseUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in self?.checkCoverageSoon() }
         }
 
         // On battery or in Low Power Mode, draw at most 30 frames a second.
@@ -245,13 +251,12 @@ final class Host: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessa
                                 arguments: ["x": fx, "y": fy, "type": type], in: nil, in: .page, completionHandler: nil)
     }
 
-    /// At most 10 frames a second while windows cover the wallpaper, 30 on battery or in Low Power
-    /// Mode, otherwise no limit. Uses the page's Wallpaper Engine frame-rate input (a cap on top of
+    /// At most 30 frames a second on battery or in Low Power Mode, otherwise no limit. Uses the page's Wallpaper Engine frame-rate input (a cap on top of
     /// Settings → General → Frame rate), so the page itself needs no change.
     func applyFrameCap() {
         DispatchQueue.main.async { [self] in
             let battery = (IOPSGetProvidingPowerSourceType(nil)?.takeRetainedValue() as String?) == kIOPMBatteryPowerKey
-            let cap = covered ? 10 : battery || ProcessInfo.processInfo.isLowPowerModeEnabled ? 30 : 0
+            let cap = battery || ProcessInfo.processInfo.isLowPowerModeEnabled ? 30 : 0
             guard pageReady, cap != powerCap else { return }
             powerCap = cap
             log.info("frame cap \(cap)")
@@ -295,18 +300,33 @@ final class Host: NSObject, NSApplicationDelegate, NSMenuDelegate, WKScriptMessa
         return total > 0 ? Double(hit) / Double(total) : 0
     }
 
+    private func checkCoverage() {
+        guard !occluded else { return }
+        let now = coveredFraction() > 0.9
+        if now != covered { covered = now; updateVisible() }
+    }
+
+    /// Something just changed the windows: check now and while their animations finish.
+    private func checkCoverageSoon() {
+        checkCoverage()
+        for delay in [0.12, 0.3, 0.6] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.checkCoverage() }
+        }
+    }
+
     private func updateVisible() {
-        let on = !occluded
+        let on = !occluded && !covered
         guard on != visible, !windowed else { return }
         visible = on
         log.info("\(on ? "visible" : "paused", privacy: .public)")
         media.paused = !on
         if on {
-            // Back to live: let the page draw a frame before the still picture goes away.
+            // Back to live: the still picture goes as soon as the page has drawn (about 20 ms).
             web.isHidden = false
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [self] in
-                if visible { still.isHidden = true; still.image = nil }
-            }
+            let drop = { [self] in if visible { still.isHidden = true; still.image = nil } }
+            web.callAsyncJavaScript("await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))",
+                                    arguments: [:], in: nil, in: .page) { _ in drop() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { drop() }
         } else {
             // A hidden web view draws nothing at all; what still shows of the desktop keeps the last frame.
             web.takeSnapshot(with: nil) { [self] image, _ in
