@@ -58,8 +58,9 @@ The wallpaper itself is upstream's web UI, `CosmoMediaPlayerPro-App/web`, **used
 | WebView2 + `window.chrome.webview` | WKWebView + [`Resources/shim.js`](Resources/shim.js), which provides the same `window.chrome.webview` before upstream's `bridge.js` runs |
 | `MediaBridge.cs` (Windows media session) | [`NowPlaying.swift`](Sources/NowPlaying.swift): Music / Spotify over AppleScript, driven by their change notifications |
 | `AudioBridge.cs` (WASAPI loopback, NAudio FFT) | [`AudioTap.swift`](Sources/AudioTap.swift): Core Audio process tap, Accelerate FFT, same 64 bands |
-| `DesktopLayer.cs`, `DesktopInput.cs` | [`main.swift`](Sources/main.swift) (window at the desktop level), [`DesktopInput.swift`](Sources/DesktopInput.swift) (pointer reports; a transparent window above the icons takes presses on the player's controls only) |
-| `SpanPlayback.cs` pause rules | window occlusion plus a check of how much other windows cover (five times a second, and on window-changing events) |
+| `Program.cs` (window, page, messages) | [`Host.swift`](Sources/Host.swift), with [`SchemeHandler.swift`](Sources/SchemeHandler.swift) serving the page |
+| `DesktopLayer.cs`, `DesktopInput.cs` | [`Host.swift`](Sources/Host.swift) (window at the desktop level), [`DesktopInput.swift`](Sources/DesktopInput.swift) (pointer reports; a transparent window above the icons takes presses on the player's controls only) |
+| `SpanPlayback.cs` pause rules, tray icon | [`Visibility.swift`](Sources/Visibility.swift): window occlusion plus a check of how much other windows cover (five times a second, and on window-changing events); [`Power.swift`](Sources/Power.swift): the battery frame cap; [`StatusMenu.swift`](Sources/StatusMenu.swift): the menu bar icon |
 
 No Electron, no bundled browser, no local server: it uses the system's WebKit. Beyond drawing the page, its own work is the spectrum while sound plays, a track-position check every 3 s while a track plays, and reacting when a player announces a change or the pointer is over the player's controls.
 

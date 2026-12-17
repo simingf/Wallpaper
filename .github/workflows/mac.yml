@@ -1,5 +1,5 @@
 # Builds the Mac app on every push and pull request. On main, each new upstream version
-# (read from upstream's CosmoPlayer.csproj) is published once as release v<version>-mac.
+# (build.sh reads it from upstream's CosmoPlayer.csproj) is published once as release v<version>-mac.
 name: Mac build
 
 on:
@@ -23,9 +23,9 @@ jobs:
       - name: Package
         id: pkg
         run: |
-          version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' CosmoMediaPlayerPro-App/src/CosmoPlayer.csproj)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
           cd CosmoMediaPlayerPro-Mac/build
+          version=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "Cosmo Media Player Pro.app/Contents/Info.plist")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           ditto -c -k --keepParent "Cosmo Media Player Pro.app" CosmoMediaPlayerPro-Mac.zip
       - uses: actions/upload-artifact@v4
         with:

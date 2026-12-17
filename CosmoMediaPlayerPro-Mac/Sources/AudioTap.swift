@@ -184,10 +184,12 @@ final class AudioTap {
     }
 
     private func tick() {
-        // The tap delivers zeros (not nothing) while nothing plays.
-        var peak: Float = 0
-        vDSP_maxmgv(ringL, 1, &peak, vDSP_Length(ringL.count))
-        if peak < 1e-5 {
+        // The tap delivers zeros (not nothing) while nothing plays. Like upstream, send one
+        // silent frame and then nothing until sound returns.
+        var peakL: Float = 0, peakR: Float = 0
+        vDSP_maxmgv(ringL, 1, &peakL, vDSP_Length(ringL.count))
+        vDSP_maxmgv(ringR, 1, &peakR, vDSP_Length(ringR.count))
+        if max(peakL, peakR) < 1e-5 {
             if sentSilence { return }
             sentSilence = true
         } else { sentSilence = false }

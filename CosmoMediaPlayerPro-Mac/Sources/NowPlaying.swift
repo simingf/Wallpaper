@@ -8,16 +8,21 @@ import AppKit
 /// AppleScript. It is event driven: both players announce every track and play-state change with
 /// a distributed notification, so nothing is polled except a slow position re-sync while playing
 /// (the page interpolates the position between updates). A player that is not running is never
-/// contacted, so nothing gets launched.
+/// contacted, so nothing gets launched. While paused it reads nothing at all.
+///
+/// All state lives on one serial queue (AppleScript calls block, so they stay off the main thread).
 final class NowPlaying {
-    var paused = false { didSet { schedule() } }
+    private static let resyncInterval = 3.0
 
     private let post: (String) -> Void
     private let queue = DispatchQueue(label: "cosmo.media", qos: .utility)
-    private var timer: Timer?
-    // State, touched on `queue` only.
-    private var lastKey: String?, lastState = -1, lastApp = "", lastArtKey = ""
+    // On `queue` only:
+    private var paused = false
     private var playing = false
+    private var timer: DispatchSourceTimer?
+    private var lastActive: String?
+    private var lastKey: String?, lastState = -1, lastApp = "", lastArtKey = ""
+    private var compiled: [String: NSAppleScript] = [:]
 
     private struct Player {
         let id: String
@@ -54,10 +59,10 @@ final class NowPlaying {
     func start() {
         let center = DistributedNotificationCenter.default()
         for p in Self.players {
-            center.addObserver(forName: .init(p.notification), object: nil, queue: .main) { [weak self] _ in self?.refresh() }
+            center.addObserver(forName: .init(p.notification), object: nil, queue: nil) { [weak self] _ in self?.refresh() }
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didTerminateApplicationNotification,
-                                                          object: nil, queue: .main) { [weak self] _ in self?.refresh() }
+                                                          object: nil, queue: nil) { [weak self] _ in self?.refresh() }
         post("{\"t\":\"status\",\"enabled\":true}")
         refresh()
     }
@@ -67,44 +72,55 @@ final class NowPlaying {
         queue.async {
             self.lastKey = nil; self.lastState = -1; self.lastApp = ""; self.lastArtKey = ""
             self.post("{\"t\":\"status\",\"enabled\":true}")
+            self.readUnlessPaused()
         }
-        refresh()
+    }
+
+    /// While paused (the wallpaper is not shown) nothing is read; resync() catches up afterwards.
+    func setPaused(_ on: Bool) {
+        queue.async {
+            self.paused = on
+            self.schedule()
+        }
     }
 
     func command(_ cmd: String) {
         queue.async {
             guard let p = self.activePlayer(), let verb = p.commands[cmd] else { return }
-            _ = Self.run("tell application id \"\(p.id)\" to \(verb)")
+            _ = self.run("tell application id \"\(p.id)\" to \(verb)")
         }
         // The player announces the change itself; this is only for players that are slow to.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.refresh() }
+        queue.asyncAfter(deadline: .now() + 0.4) { self.readUnlessPaused() }
     }
+
+    private func refresh() { queue.async { self.readUnlessPaused() } }
+
+    private func readUnlessPaused() { if !paused { read() } }
 
     private static func isRunning(_ id: String) -> Bool {
         !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
     }
 
     /// The running player that is playing; otherwise the first one running.
-    private var lastActive: String?
     private func activePlayer() -> Player? {
         let running = Self.players.filter { Self.isRunning($0.id) }
         if let id = lastActive, playing, let p = running.first(where: { $0.id == id }) { return p }
         return running.first
     }
 
-    private func refresh() {
-        queue.async { self.read() }
-    }
-
+    /// The position re-sync timer runs only while a track plays and the wallpaper shows
+    /// (seeking in the player sends no notification).
     private func schedule() {
-        DispatchQueue.main.async { [self] in
-            self.timer?.invalidate()
-            self.timer = nil
-            guard self.playing, !self.paused else { return }
-            // Re-sync the position now and then (seeking in the player sends no notification).
-            self.timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in self.refresh() }
-            self.timer?.tolerance = 1
-        }
+        let want = playing && !paused
+        guard want != (timer != nil) else { return }
+        timer?.cancel()
+        timer = nil
+        guard want else { return }
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + Self.resyncInterval, repeating: Self.resyncInterval, leeway: .seconds(1))
+        t.setEventHandler { [weak self] in self?.readUnlessPaused() }
+        t.resume()
+        timer = t
     }
 
     private func read() {
@@ -112,9 +128,10 @@ final class NowPlaying {
         var player: Player?
         // Prefer a player that is actually playing.
         for p in Self.players where Self.isRunning(p.id) {
-            guard let r = Self.run(p.script) else { continue }
-            if player == nil || r.atIndex(1)?.stringValue == "playing" { player = p; result = r }
-            if r.atIndex(1)?.stringValue == "playing" { break }
+            guard let r = run(p.script) else { continue }
+            let isPlaying = r.atIndex(1)?.stringValue == "playing"
+            if player == nil || isPlaying { player = p; result = r }
+            if isPlaying { break }
         }
         lastActive = player?.id
 
@@ -163,22 +180,22 @@ final class NowPlaying {
 
     private func sendArtwork(player: Player, url: String) {
         if player.id == "com.apple.Music" {
-            if let data = Self.run(Self.musicArtwork)?.data, !data.isEmpty {
-                post("{\"t\":\"thumbnail\",\"thumbnail\":\(Json.str(Self.dataURL(data)))}")
-            } else { post("{\"t\":\"thumbnail\",\"thumbnail\":\"\"}") }
+            let data = run(Self.musicArtwork)?.data ?? Data()
+            postThumbnail(data.isEmpty ? "" : Self.dataURL(data))
             return
         }
         // Spotify gives an address; the page needs the picture itself (it reads its colours).
-        guard let u = URL(string: url), u.scheme == "https" else { post("{\"t\":\"thumbnail\",\"thumbnail\":\"\"}"); return }
+        guard let u = URL(string: url), u.scheme == "https" else { return postThumbnail("") }
         let key = lastArtKey
         URLSession.shared.dataTask(with: u) { data, _, _ in
             self.queue.async {
                 guard key == self.lastArtKey else { return }        // the track changed meanwhile
-                let thumb = data.map { Self.dataURL($0) } ?? ""
-                self.post("{\"t\":\"thumbnail\",\"thumbnail\":\(Json.str(thumb))}")
+                self.postThumbnail(data.map { Self.dataURL($0) } ?? "")
             }
         }.resume()
     }
+
+    private func postThumbnail(_ url: String) { post("{\"t\":\"thumbnail\",\"thumbnail\":\(Json.str(url))}") }
 
     private static func dataURL(_ data: Data) -> String {
         let type = data.starts(with: [0x89, 0x50, 0x4E, 0x47]) ? "image/png" : "image/jpeg"
@@ -186,16 +203,18 @@ final class NowPlaying {
     }
 
     /// Runs a script with a short time limit; nil if the player refused, is busy or has no track.
-    /// Compiled once (only ever on `queue`, and only while the player is running: compiling
-    /// needs the player's own terminology).
-    private static var compiled: [String: NSAppleScript] = [:]
-
-    private static func run(_ source: String) -> NSAppleEventDescriptor? {
+    /// Each script is compiled once, and only while its player is running (compiling needs the
+    /// player's own terminology).
+    private func run(_ source: String) -> NSAppleEventDescriptor? {
         var error: NSDictionary?
-        guard let script = compiled[source] ?? NSAppleScript(source: "with timeout of 3 seconds\n\(source)\nend timeout") else { return nil }
-        if compiled[source] == nil {
-            guard script.compileAndReturnError(&error) else { return nil }
-            compiled[source] = script
+        let script: NSAppleScript
+        if let cached = compiled[source] {
+            script = cached
+        } else {
+            guard let s = NSAppleScript(source: "with timeout of 3 seconds\n\(source)\nend timeout"),
+                  s.compileAndReturnError(&error) else { return nil }
+            compiled[source] = s
+            script = s
         }
         let r = script.executeAndReturnError(&error)
         return error == nil ? r : nil

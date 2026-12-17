@@ -10,8 +10,10 @@ rm -f "$out"
 
 "$bin" --snapshot "$out" > "$here/build/smoke.json" &
 pid=$!
-( sleep 60; kill "$pid" 2>/dev/null ) &
+( sleep 60; kill "$pid" 2>/dev/null ) &        # in case the page never finishes loading
+watchdog=$!
 wait "$pid" || true
+{ kill "$watchdog"; wait "$watchdog"; } 2>/dev/null || true
 cat "$here/build/smoke.json"
 
 python3 - "$here/build/smoke.json" <<'PY'

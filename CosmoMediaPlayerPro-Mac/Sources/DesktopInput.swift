@@ -69,15 +69,18 @@ final class DesktopInput {
     fileprivate var dragging = false
 
     private func moved() {
-        let now = ProcessInfo.processInfo.systemUptime
-        if now - lastMove < 1.0 / 30 { return }       // ~30 updates a second is plenty
-        lastMove = now
         let (fx, fy) = fractions()
         let over = fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1 && onControl(fx, fy)
-        if !dragging { catcher.ignoresMouseEvents = !over }
+        // Decided on every move, so a press right after the pointer stops lands where it shows.
+        if !dragging && catcher.ignoresMouseEvents == over { catcher.ignoresMouseEvents = !over }
         // Only the controls react to hovering: the page hears nothing while the pointer is elsewhere,
-        // apart from one last move when it leaves them (which clears the hover highlight).
-        if over || overControl { report(fx, fy, "move") }
+        // apart from one last move when it leaves them (which clears the hover highlight). Over them,
+        // about 30 moves a second is plenty; entering and leaving are always reported.
+        let now = ProcessInfo.processInfo.systemUptime
+        if over != overControl || (over && now - lastMove >= 1.0 / 30) {
+            lastMove = now
+            report(fx, fy, "move")
+        }
         overControl = over
     }
 
