@@ -9,7 +9,9 @@ import notify
 /// it). So this also measures how much other windows cover the wallpaper, and counts it hidden
 /// above 90 %. It checks five times a second, and at once (plus a few times while window
 /// animations finish) when an app is activated, hidden or quit, the Space changes, a mouse
-/// button is released, or a window manager posts `windowsChanged`.
+/// button is released, or a window manager posts `windowsChanged`. With `pausesBehindWindows`
+/// off (the menu bar's "Pause Behind Windows"), only the first counts: it keeps drawing
+/// behind windows, and pauses only while nothing of it shows.
 final class Visibility {
     /// Window managers that move windows without macOS noticing (AeroSpace hides a workspace by
     /// moving its windows into a corner) can post this: notifyutil -p io.github.cosmoplayer.mac.windows-changed
@@ -17,13 +19,15 @@ final class Visibility {
     private static let pollInterval = 0.2, hiddenAbove = 0.9, gridStep: CGFloat = 64
 
     private(set) var visible = true
+    var pausesBehindWindows: Bool { didSet { check() } }
     private let window: NSWindow
     private let onChange: (Bool) -> Void
     private var notifyToken: Int32 = NOTIFY_TOKEN_INVALID
 
     /// `onChange` runs on the main thread, with the new state, each time it changes.
-    init(window: NSWindow, onChange: @escaping (Bool) -> Void) {
+    init(window: NSWindow, pausesBehindWindows: Bool, onChange: @escaping (Bool) -> Void) {
         self.window = window
+        self.pausesBehindWindows = pausesBehindWindows
         self.onChange = onChange
 
         NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
@@ -45,7 +49,7 @@ final class Visibility {
     deinit { notify_cancel(notifyToken) }
 
     private func check() {
-        let on = window.occlusionState.contains(.visible) && coveredFraction() <= Self.hiddenAbove
+        let on = window.occlusionState.contains(.visible) && (!pausesBehindWindows || coveredFraction() <= Self.hiddenAbove)
         guard on != visible else { return }
         visible = on
         onChange(on)

@@ -13,7 +13,7 @@ Requires **macOS 14.2 or later** (Apple silicon or Intel).
    xattr -dr com.apple.quarantine "/Applications/Cosmo Media Player Pro.app"
    ```
 
-3. Start it. Nothing opens: the desktop changes, and a Cosmo icon appears in the menu bar (**Start at Login**, **Quit Cosmo**).
+3. Start it. Nothing opens: the desktop changes, and a Cosmo icon appears in the menu bar (**Pause Behind Windows**, **Start at Login**, **Quit Cosmo**).
 
    *Start at Login* remembers the app where it is when you tick it: move it to Applications first. macOS may ask you to allow it in System Settings → General → Login Items (the menu then shows a dash and opens that page). After a rebuild or an update, untick and tick it again.
 
@@ -35,7 +35,7 @@ A self-built or newly updated copy can be asked again: the app is signed ad hoc,
 ## How it differs from the Windows edition
 
 - **Players:** Music and Spotify. macOS has no public "now playing" interface for other apps, so the app asks these two players directly. Browsers and other players are not shown; their sound still drives the spectrum.
-- **Pausing:** there are no pause rules to set. While 90 % or more of the wallpaper is behind windows – or none of it shows, with a full-screen app or the screen locked – it holds a still picture, and drawing, audio analysis and track updates stop (about 1 % of a CPU core on an M4 Max instead of about 41 %). It checks five times a second, and at once when an app is activated, hidden or quit, the Space changes or a mouse button is released; it is live again about 20 ms after that.
+- **Pausing:** instead of upstream's pause rules, one switch in the menu bar: **Pause Behind Windows** (on by default). While it is on and 90 % or more of the wallpaper is behind windows – or none of it shows, with a full-screen app or the screen locked – it holds a still picture, and drawing, audio analysis and track updates stop (about 1 % of a CPU core on an M4 Max instead of about 41 %). It checks five times a second, and at once when an app is activated, hidden or quit, the Space changes or a mouse button is released; it is live again about 20 ms after that. Switched off, it keeps moving behind windows (about 41 % of a core) and pauses only while none of it shows.
   Window managers that move windows aside without macOS noticing (AeroSpace switches workspaces that way) can wake it at once: they run `/usr/bin/notifyutil -p io.github.cosmoplayer.mac.windows-changed` after each change. For AeroSpace, in `aerospace.toml`:
 
   ```toml

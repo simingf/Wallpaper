@@ -53,17 +53,25 @@ final class Host: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
         still.frame = container.bounds
         window.orderFront(nil)
 
+        media = NowPlaying { [weak self] json in self?.post(json) }
+        audio = AudioTap { [weak self] json in self?.post(json) }
         if !windowed {
             setScale(chosenScreen.backingScaleFactor)
             input = DesktopInput(wallpaper: window) { [weak self] fx, fy, type in self?.pointer(fx, fy, type) }
-            visibility = Visibility(window: window) { [weak self] on in self?.setLive(on) }
-            statusMenu = StatusMenu()
+            UserDefaults.standard.register(defaults: ["pauseBehindWindows": true])
+            let pausesBehindWindows = UserDefaults.standard.bool(forKey: "pauseBehindWindows")
+            let visibility = Visibility(window: window, pausesBehindWindows: pausesBehindWindows) { [weak self] on in
+                self?.setLive(on)
+            }
+            self.visibility = visibility
+            statusMenu = StatusMenu(pausesBehindWindows: pausesBehindWindows) { on in
+                UserDefaults.standard.set(on, forKey: "pauseBehindWindows")
+                visibility.pausesBehindWindows = on
+            }
             NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                    object: nil, queue: .main) { [weak self] _ in self?.fit() }
         }
         power = Power { [weak self] in self?.applyFrameCap() }
-        media = NowPlaying { [weak self] json in self?.post(json) }
-        audio = AudioTap { [weak self] json in self?.post(json) }
         media.start()
         audio.start()
         web.load(URLRequest(url: URL(string: "\(SchemeHandler.scheme)://app/index.html")!))
