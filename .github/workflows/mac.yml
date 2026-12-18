@@ -1,5 +1,6 @@
 # Builds the Mac app on every push and pull request. On main, each new upstream version
-# (build.sh reads it from upstream's CosmoPlayer.csproj) is published once as release v<version>-mac.
+# (build.sh reads it from upstream's CosmoPlayer.csproj) is published as release v<version>-mac;
+# later pushes of the same version replace that release's zip, so it always matches main.
 name: Mac build
 
 on:
@@ -39,7 +40,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ steps.pkg.outputs.version }}-mac
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 && { echo "$TAG already released"; exit 0; }
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" CosmoMediaPlayerPro-Mac/build/CosmoMediaPlayerPro-Mac.zip --clobber
+            echo "$TAG: zip replaced with this build"; exit 0
+          fi
           gh release create "$TAG" CosmoMediaPlayerPro-Mac/build/CosmoMediaPlayerPro-Mac.zip \
             --title "Cosmo Media Player Pro for Mac ${{ steps.pkg.outputs.version }}" \
             --notes "Mac build of upstream App Edition ${{ steps.pkg.outputs.version }}. See CosmoMediaPlayerPro-Mac/README.md to install."

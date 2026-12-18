@@ -70,7 +70,7 @@ The port only **adds** files (this folder and `.github/`); no upstream file is e
 - [`sync-upstream.sh`](sync-upstream.sh) merges upstream, then runs [`check-upstream.sh`](check-upstream.sh), [`build.sh`](build.sh) and [`smoke-test.sh`](smoke-test.sh).
 - `check-upstream.sh` reads every message upstream's Windows host sends or accepts and compares them with [`contract.txt`](contract.txt). A new one fails the build with its name, so it cannot slip through unnoticed.
 - `smoke-test.sh` loads the page in the built app and fails on any script error.
-- GitHub Actions: [`sync-upstream.yml`](../.github/workflows/sync-upstream.yml) does this daily and pushes to `main` when all of it passes, or opens an issue when it does not; [`mac.yml`](../.github/workflows/mac.yml) builds every push and publishes each new upstream version as a release. The version number comes from upstream's `CosmoPlayer.csproj`.
+- GitHub Actions: [`sync-upstream.yml`](../.github/workflows/sync-upstream.yml) does this daily and pushes to `main` when all of it passes, or opens an issue when it does not; [`mac.yml`](../.github/workflows/mac.yml) builds every push and publishes each new upstream version as a release; later pushes replace that release's zip, so it always matches `main`. The version number comes from upstream's `CosmoPlayer.csproj`.
 
 By hand:
 
