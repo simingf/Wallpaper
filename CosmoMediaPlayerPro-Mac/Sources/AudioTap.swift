@@ -9,8 +9,8 @@ import Foundation
 /// per channel, left then right, ~30 times a second.
 ///
 /// Everything runs on one serial queue (the tap's IO callback and the analysis timer), so the
-/// ring buffer needs no lock. While silent nothing is sent; while the wallpaper is covered the
-/// tap is stopped altogether.
+/// ring buffer needs no lock. Silence is sent long enough to roll the spectrogram empty, then
+/// nothing; while the wallpaper is covered the tap is stopped altogether.
 final class AudioTap {
     private static let fftSize = 2048, log2n = vDSP_Length(11), bandCount = 64
     private static let freqLo = 40.0, freqHi = 16000.0
@@ -28,7 +28,7 @@ final class AudioTap {
     private var ringL = [Float](repeating: 0, count: fftSize * 4)
     private var ringR = [Float](repeating: 0, count: fftSize * 4)
     private var write = 0
-    private var sentSilence = false
+    private var silentSince: UInt64 = 0   // uptime (ns) the silence began, 0 while sound plays
     private var bandRanges: [(Int, Int)] = []
 
     // Analysis buffers, allocated once.
@@ -184,15 +184,18 @@ final class AudioTap {
     }
 
     private func tick() {
-        // The tap delivers zeros (not nothing) while nothing plays. Like upstream, send one
-        // silent frame and then nothing until sound returns.
+        // The tap delivers zeros (not nothing) while nothing plays. On Windows a paused player
+        // usually keeps its stream open, so silent frames keep coming and the spectrogram keeps
+        // rolling. Do the same for 15 s - enough to roll its 420 columns (one per frame) empty -
+        // then send nothing: a still empty spectrogram looks the same as a rolling one.
         var peakL: Float = 0, peakR: Float = 0
         vDSP_maxmgv(ringL, 1, &peakL, vDSP_Length(ringL.count))
         vDSP_maxmgv(ringR, 1, &peakR, vDSP_Length(ringR.count))
         if max(peakL, peakR) < 1e-5 {
-            if sentSilence { return }
-            sentSilence = true
-        } else { sentSilence = false }
+            let now = DispatchTime.now().uptimeNanoseconds
+            if silentSince == 0 { silentSince = now }
+            if now - silentSince > 15_000_000_000 { return }
+        } else { silentSince = 0 }
 
         let l = bands(ringL), r = bands(ringR)
         var json = "{\"t\":\"audio\",\"d\":["
