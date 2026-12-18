@@ -1,0 +1,10 @@
+# Options whose default differs from upstream's: what "Back to default" and "Reset everything"
+# in the settings panel return to. build.sh writes these into the app's copy of upstream's
+# web/js/settings.js (upstream's file itself stays untouched, so merges never conflict), and
+# fails if an option is no longer there.
+#
+# <option> <value>   option names as in the DEF table of settings.js; values as JS literals
+#                    (true, false, 42, 'card')
+
+hideidle true
+clock24h false

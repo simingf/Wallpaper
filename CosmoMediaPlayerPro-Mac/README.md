@@ -41,6 +41,7 @@ A self-built or newly updated copy can be asked again: the app is signed ad hoc,
   ```toml
   exec-on-workspace-change = ['/usr/bin/notifyutil', '-p', 'io.github.cosmoplayer.mac.windows-changed']
   ```
+- **Defaults:** *Hide when nothing plays* is on and the clock is 12-hour; that is what *Reset everything* returns to. These are set in [`defaults.txt`](defaults.txt), which the build writes into its copy of the page.
 - **Battery:** on battery or in Low Power Mode it draws at most 30 frames a second.
 - **Several displays:** with *All displays*, the scene is drawn at the pixel density of the display the player is on, not at the Retina density of a laptop beside it.
 - **Updates:** no self-update. When the original publishes a newer version, the settings panel's update button opens this fork's release page (new versions are built here automatically, usually within a day).

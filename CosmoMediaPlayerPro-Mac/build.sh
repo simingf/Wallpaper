@@ -30,6 +30,12 @@ lipo -create "${bins[@]}" -output "$app/Contents/MacOS/CosmoPlayer"
 sed "s/__VERSION__/$version/g" "$here/Resources/Info.plist" > "$app/Contents/Info.plist"
 cp "$here/Resources/shim.js" "$app/Contents/Resources/"
 cp -R "$upstream/web" "$app/Contents/Resources/web"
+# This fork's own defaults (defaults.txt) go into the copy; upstream's settings.js is untouched.
+while read -r key value; do
+  K="$key" V="$value" perl -0pi -e 's/^(\s*\Q$ENV{K}\E: \{ t: \x27\w+\x27, d: )[^,}\s]+/$1$ENV{V}/m or die' \
+    "$app/Contents/Resources/web/js/settings.js" 2>/dev/null \
+    || { echo "defaults.txt: no option '$key' in upstream's settings.js" >&2; exit 1; }
+done < <(sed 's/#.*//' "$here/defaults.txt" | awk NF)
 sips -s format icns "$upstream/src/app.ico" --out "$app/Contents/Resources/AppIcon.icns" >/dev/null
 codesign --force --sign "${SIGN_ID:--}" "$app"
 
