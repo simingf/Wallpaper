@@ -186,15 +186,15 @@ final class AudioTap {
     private func tick() {
         // The tap delivers zeros (not nothing) while nothing plays. On Windows a paused player
         // usually keeps its stream open, so silent frames keep coming and the spectrogram keeps
-        // rolling. Do the same for 15 s - enough to roll its 420 columns (one per frame) empty -
-        // then send nothing: a still empty spectrogram looks the same as a rolling one.
+        // rolling. Do the same for 31 s - enough to roll its 420 columns (14 a second, paced in
+        // build.sh) empty - then send nothing: a still empty spectrogram looks the same.
         var peakL: Float = 0, peakR: Float = 0
         vDSP_maxmgv(ringL, 1, &peakL, vDSP_Length(ringL.count))
         vDSP_maxmgv(ringR, 1, &peakR, vDSP_Length(ringR.count))
         if max(peakL, peakR) < 1e-5 {
             let now = DispatchTime.now().uptimeNanoseconds
             if silentSince == 0 { silentSince = now }
-            if now - silentSince > 15_000_000_000 { return }
+            if now - silentSince > 31_000_000_000 { return }
         } else { silentSince = 0 }
 
         let l = bands(ringL), r = bands(ringR)

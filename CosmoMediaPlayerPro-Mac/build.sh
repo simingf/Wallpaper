@@ -36,6 +36,12 @@ while read -r key value; do
     "$app/Contents/Resources/web/js/settings.js" 2>/dev/null \
     || { echo "defaults.txt: no option '$key' in upstream's settings.js" >&2; exit 1; }
 done < <(sed 's/#.*//' "$here/defaults.txt" | awk NF)
+# Upstream adds a spectrogram column per audio frame. Windows' coarse timer delivers frames
+# slower than the Mac's 30 a second, so there it scrolls at about the loudness graph's pace
+# (30 s across); here it would scroll twice as fast. Pace it by time instead: 420 columns in 30 s.
+perl -0pi -e 's/if \(now - lastColAt >= 28\) \{ pushColumn\(\); lastColAt = now; \}/if (now - lastColAt >= 71.4) { pushColumn(); lastColAt = Math.max(lastColAt + 71.4, now - 71.4); }/ or die' \
+  "$app/Contents/Resources/web/js/analyzer.js" 2>/dev/null \
+  || { echo "build.sh: upstream's analyzer.js no longer has the spectrogram column line to pace" >&2; exit 1; }
 sips -s format icns "$upstream/src/app.ico" --out "$app/Contents/Resources/AppIcon.icns" >/dev/null
 codesign --force --sign "${SIGN_ID:--}" "$app"
 
